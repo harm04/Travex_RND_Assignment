@@ -50,3 +50,5 @@ app.*.map.json
 /android/app/src/main/res/values/api_keys.xml
 *.keystore
 /android/app/src/main/AndroidManifest.xml
+android/key.properties
+android/app/proguard-rules.pro

@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:location/location.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:travex/features/Products/screens/products_screen.dart';
 
 class MapScreen extends StatefulWidget {
@@ -11,53 +12,107 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
-  // Location instance to handle location services
-  Location locationController = Location();
-  // Variable to store user's current location
-  LatLng? userLocation = null;
+  GoogleMapController? mapController;
+  // Default location (New York City) - will be replaced with user location when available
+  LatLng currentLocation = const LatLng(40.7128, -74.0060);
+  Set<Marker> markers = {};
+  bool hasUserLocation = false;
 
   @override
   void initState() {
     super.initState();
-    getUsersLocation();
+    _getUserLocation();
   }
 
-  //function to get user's current location
-  Future<void> getUsersLocation() async {
-    // Check if location services are enabled and request permission if needed
-    bool serviceEnabled;
-    PermissionStatus permissionGranted;
-    serviceEnabled = await locationController.serviceEnabled();
+  Future<void> _getUserLocation() async {
+    try {
+      // Check if location services are enabled
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
 
-    if (serviceEnabled) {
-      // Request location updates
-      serviceEnabled = await locationController.requestService();
-    } else {
-      return;
-    }
-    // Check for location permissions
-    permissionGranted = await locationController.hasPermission();
-    if (permissionGranted == PermissionStatus.denied) {
-      // Request permission
-      permissionGranted = await locationController.requestPermission();
-      if (permissionGranted != PermissionStatus.granted) {
+      if (!serviceEnabled) {
+        // If location services are disabled, just use default location
+        _setDefaultMarker();
         return;
       }
-    }
-    // Listen to location changes
-    locationController.onLocationChanged.listen((LocationData currentLocation) {
-      if (currentLocation.latitude != null &&
-          currentLocation.longitude != null) {
-        // Update the userLocation state with the new coordinates
-        setState(() {
-          userLocation = LatLng(
-            currentLocation.latitude!,
-            currentLocation.longitude!,
-          );
-        });
+
+      // Check location permissions
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          // Permission denied, use default location
+          _setDefaultMarker();
+          return;
+        }
       }
+
+      if (permission == LocationPermission.deniedForever) {
+        // Permissions are permanently denied, use default location
+        _setDefaultMarker();
+        return;
+      }
+
+      // Get current position
+      Position position =
+          await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.high,
+            timeLimit: const Duration(seconds: 10),
+          ).timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              // If timeout, use default location
+              _setDefaultMarker();
+              throw TimeoutException(
+                'Location request timed out',
+                const Duration(seconds: 15),
+              );
+            },
+          );
+
+      // Update location with user's actual position
+      setState(() {
+        currentLocation = LatLng(position.latitude, position.longitude);
+        hasUserLocation = true;
+        markers = {
+          Marker(
+            markerId: const MarkerId('userLocation'),
+            position: currentLocation,
+            infoWindow: const InfoWindow(title: 'Your Location'),
+            icon: BitmapDescriptor.defaultMarker,
+          ),
+        };
+      });
+
+      // Move camera to user location
+      if (mapController != null) {
+        await mapController!.animateCamera(
+          CameraUpdate.newLatLngZoom(currentLocation, 15.0),
+        );
+      }
+    } catch (e) {
+      // If any error occurs, just use default location
+      _setDefaultMarker();
+    }
+  }
+
+  void _setDefaultMarker() {
+    setState(() {
+      markers = {
+        Marker(
+          markerId: const MarkerId('defaultLocation'),
+          position: currentLocation,
+          infoWindow: const InfoWindow(title: 'Default Location'),
+          icon: BitmapDescriptor.defaultMarker,
+        ),
+      };
     });
   }
+
+  void _onMapCreated(GoogleMapController controller) {
+    mapController = controller;
+  }
+
+ 
 
   @override
   Widget build(BuildContext context) {
@@ -65,39 +120,35 @@ class _MapScreenState extends State<MapScreen> {
       appBar: AppBar(
         title: const Text('Map Screen'),
         actions: [
+         
           Padding(
-            padding: const EdgeInsets.only(right: 18.0),
+            padding: const EdgeInsets.only(right: 8.0),
             child: IconButton(
               onPressed: () {
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) {
-                      return ProductsScreen();
-                    },
+                    builder: (context) => const ProductsScreen(),
                   ),
                 );
               },
-              icon: Icon(Icons.production_quantity_limits),
+              icon: const Icon(Icons.production_quantity_limits),
             ),
           ),
         ],
       ),
-      body: userLocation == null
-          ? Center(child: CircularProgressIndicator())
-          : GoogleMap(
-              initialCameraPosition: CameraPosition(
-                target: userLocation!,
-                zoom: 15,
-              ),
-              markers: {
-                Marker(
-                  markerId: MarkerId("_currentLocation"),
-                  icon: BitmapDescriptor.defaultMarker,
-                  position: userLocation!,
-                ),
-              },
-            ),
+      body: GoogleMap(
+        onMapCreated: _onMapCreated,
+        initialCameraPosition: CameraPosition(
+          target: currentLocation,
+          zoom: hasUserLocation ? 15.0 : 10.0,
+        ),
+        markers: markers,
+        myLocationEnabled: true,
+        myLocationButtonEnabled: true,
+        compassEnabled: true,
+        mapToolbarEnabled: false,
+      ),
     );
   }
 }
